@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 void main() {
   runApp(const CambioFacilApp());
@@ -31,20 +34,23 @@ class CurrencyConverterPage extends StatefulWidget {
 class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
   final TextEditingController _amountController = TextEditingController();
 
-  final Map<String, double> _usdRates = const {
-    'USD': 1,
-    'ARS': 875,
-    'EUR': 0.92,
-    'BRL': 5.05,
-    'CLP': 940,
-    'UYU': 39,
-    'MXN': 17.1,
-  };
+  final List<String> _currencies = const [
+    'USD',
+    'ARS',
+    'EUR',
+    'BRL',
+    'CLP',
+    'UYU',
+    'MXN',
+  ];
 
   String _fromCurrency = 'USD';
   String _toCurrency = 'ARS';
   double? _result;
+  double? _currentRate;
+  String? _rateDate;
   String? _errorText;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -52,7 +58,7 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
     super.dispose();
   }
 
-  void _convert() {
+  Future<void> _convert() async {
     final amount = double.tryParse(_amountController.text.replaceAll(',', '.'));
 
     if (amount == null || amount < 0) {
@@ -63,13 +69,69 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
       return;
     }
 
-    final amountInUsd = amount / _usdRates[_fromCurrency]!;
-    final convertedAmount = amountInUsd * _usdRates[_toCurrency]!;
-
     setState(() {
-      _result = convertedAmount;
+      _isLoading = true;
       _errorText = null;
     });
+
+    try {
+      final rate = await _fetchRate(_fromCurrency, _toCurrency);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _result = amount * rate.value;
+        _currentRate = rate.value;
+        _rateDate = rate.date;
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _result = null;
+        _errorText = 'No se pudo obtener la cotizacion';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<ExchangeRate> _fetchRate(
+      String fromCurrency, String toCurrency) async {
+    if (fromCurrency == toCurrency) {
+      return ExchangeRate(
+        value: 1,
+        date: DateTime.now().toIso8601String().split('T').first,
+      );
+    }
+
+    final uri = Uri.https(
+      'api.frankfurter.dev',
+      '/v2/rate/$fromCurrency/$toCurrency',
+    );
+    final response = await http.get(uri);
+
+    if (response.statusCode != 200) {
+      throw Exception('Frankfurter error ${response.statusCode}');
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final rate = (data['rate'] as num?)?.toDouble();
+    final date = data['date'] as String?;
+
+    if (rate == null || date == null) {
+      throw Exception('Respuesta invalida de Frankfurter');
+    }
+
+    return ExchangeRate(value: rate, date: date);
   }
 
   void _swapCurrencies() {
@@ -78,17 +140,13 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
       _fromCurrency = _toCurrency;
       _toCurrency = previousFrom;
       _result = null;
+      _currentRate = null;
+      _rateDate = null;
     });
-  }
-
-  double get _currentRate {
-    return _usdRates[_toCurrency]! / _usdRates[_fromCurrency]!;
   }
 
   @override
   Widget build(BuildContext context) {
-    final currencies = _usdRates.keys.toList();
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Cambio Facil'),
@@ -104,13 +162,14 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Convierte monedas con tasas fijas de practica.',
+              'Convierte monedas con cotizaciones de Frankfurter.',
               style: TextStyle(color: Theme.of(context).colorScheme.outline),
             ),
             const SizedBox(height: 28),
             TextField(
               controller: _amountController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText: 'Cantidad',
                 errorText: _errorText,
@@ -126,11 +185,13 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
                   child: _CurrencyDropdown(
                     label: 'De',
                     value: _fromCurrency,
-                    currencies: currencies,
+                    currencies: _currencies,
                     onChanged: (value) {
                       setState(() {
                         _fromCurrency = value;
                         _result = null;
+                        _currentRate = null;
+                        _rateDate = null;
                       });
                     },
                   ),
@@ -147,11 +208,13 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
                   child: _CurrencyDropdown(
                     label: 'A',
                     value: _toCurrency,
-                    currencies: currencies,
+                    currencies: _currencies,
                     onChanged: (value) {
                       setState(() {
                         _toCurrency = value;
                         _result = null;
+                        _currentRate = null;
+                        _rateDate = null;
                       });
                     },
                   ),
@@ -160,15 +223,21 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: _convert,
-              icon: const Icon(Icons.calculate_outlined),
-              label: const Text('Convertir'),
+              onPressed: _isLoading ? null : _convert,
+              icon: _isLoading
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.calculate_outlined),
+              label: Text(_isLoading ? 'Convirtiendo' : 'Convertir'),
             ),
             const SizedBox(height: 24),
             _ResultPanel(
               fromCurrency: _fromCurrency,
               toCurrency: _toCurrency,
               rate: _currentRate,
+              rateDate: _rateDate,
               result: _result,
             ),
           ],
@@ -221,12 +290,14 @@ class _ResultPanel extends StatelessWidget {
     required this.fromCurrency,
     required this.toCurrency,
     required this.rate,
+    required this.rateDate,
     required this.result,
   });
 
   final String fromCurrency;
   final String toCurrency;
-  final double rate;
+  final double? rate;
+  final String? rateDate;
   final double? result;
 
   @override
@@ -255,10 +326,16 @@ class _ResultPanel extends StatelessWidget {
             style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
-          Text('1 $fromCurrency = ${rate.toStringAsFixed(4)} $toCurrency'),
+          Text(
+            rate == null
+                ? 'Cotizacion pendiente'
+                : '1 $fromCurrency = ${rate!.toStringAsFixed(4)} $toCurrency',
+          ),
           const SizedBox(height: 4),
           Text(
-            'Tasas de practica, no cotizaciones reales.',
+            rateDate == null
+                ? 'Fuente: Frankfurter'
+                : 'Fuente: Frankfurter, actualizada el $rateDate.',
             style: TextStyle(color: colorScheme.outline),
           ),
         ],
@@ -267,3 +344,12 @@ class _ResultPanel extends StatelessWidget {
   }
 }
 
+class ExchangeRate {
+  const ExchangeRate({
+    required this.value,
+    required this.date,
+  });
+
+  final double value;
+  final String date;
+}
