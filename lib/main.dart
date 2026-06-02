@@ -16,8 +16,28 @@ class CambioFacilApp extends StatelessWidget {
       title: 'Cambio Facil',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF147A6F)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0F766E),
+          brightness: Brightness.light,
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF4F7F6),
         useMaterial3: true,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFD8E0DE)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF0F766E), width: 2),
+          ),
+        ),
       ),
       home: const CurrencyConverterPage(),
     );
@@ -147,101 +167,244 @@ class _CurrencyConverterPageState extends State<CurrencyConverterPage> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Cambio Facil'),
-        centerTitle: true,
+        backgroundColor: Colors.transparent,
+        foregroundColor: colorScheme.onSurface,
+        elevation: 0,
+        title: const Text(
+          'Cambio Facil',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
       ),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const Text(
-              'Convertidor',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 760;
+                final formPanel = _FormPanel(
+                  amountController: _amountController,
+                  errorText: _errorText,
+                  fromCurrency: _fromCurrency,
+                  toCurrency: _toCurrency,
+                  currencies: _currencies,
+                  isLoading: _isLoading,
+                  onConvert: _convert,
+                  onSwap: _swapCurrencies,
+                  onFromChanged: (value) {
+                    setState(() {
+                      _fromCurrency = value;
+                      _result = null;
+                      _currentRate = null;
+                      _rateDate = null;
+                    });
+                  },
+                  onToChanged: (value) {
+                    setState(() {
+                      _toCurrency = value;
+                      _result = null;
+                      _currentRate = null;
+                      _rateDate = null;
+                    });
+                  },
+                );
+                final resultPanel = _ResultPanel(
+                  fromCurrency: _fromCurrency,
+                  toCurrency: _toCurrency,
+                  rate: _currentRate,
+                  rateDate: _rateDate,
+                  result: _result,
+                );
+
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  children: [
+                    const _PageHeader(),
+                    const SizedBox(height: 24),
+                    if (isWide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 6, child: formPanel),
+                          const SizedBox(width: 18),
+                          Expanded(flex: 5, child: resultPanel),
+                        ],
+                      )
+                    else ...[
+                      formPanel,
+                      const SizedBox(height: 16),
+                      resultPanel,
+                    ],
+                  ],
+                );
+              },
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Convierte monedas con cotizaciones de Frankfurter.',
-              style: TextStyle(color: Theme.of(context).colorScheme.outline),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PageHeader extends StatelessWidget {
+  const _PageHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            'Cotizaciones en vivo',
+            style: TextStyle(
+              color: colorScheme.onPrimaryContainer,
+              fontWeight: FontWeight.w700,
             ),
-            const SizedBox(height: 28),
-            TextField(
-              controller: _amountController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'Cantidad',
-                errorText: _errorText,
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.payments_outlined),
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Text(
+          'Convertidor de monedas',
+          style: TextStyle(
+            fontSize: 34,
+            fontWeight: FontWeight.w800,
+            height: 1.05,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Convierte entre monedas populares usando datos de Frankfurter.',
+          style: TextStyle(
+            color: colorScheme.onSurfaceVariant,
+            fontSize: 16,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FormPanel extends StatelessWidget {
+  const _FormPanel({
+    required this.amountController,
+    required this.errorText,
+    required this.fromCurrency,
+    required this.toCurrency,
+    required this.currencies,
+    required this.isLoading,
+    required this.onConvert,
+    required this.onSwap,
+    required this.onFromChanged,
+    required this.onToChanged,
+  });
+
+  final TextEditingController amountController;
+  final String? errorText;
+  final String fromCurrency;
+  final String toCurrency;
+  final List<String> currencies;
+  final bool isLoading;
+  final VoidCallback onConvert;
+  final VoidCallback onSwap;
+  final ValueChanged<String> onFromChanged;
+  final ValueChanged<String> onToChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFDDE5E3)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x12000000),
+            blurRadius: 18,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Datos de conversion',
+            style: TextStyle(
+              color: colorScheme.onSurface,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 18),
+          TextField(
+            controller: amountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Cantidad',
+              errorText: errorText,
+              prefixIcon: const Icon(Icons.payments_outlined),
+            ),
+            onSubmitted: (_) => onConvert(),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _CurrencyDropdown(
+                  label: 'De',
+                  value: fromCurrency,
+                  currencies: currencies,
+                  onChanged: onFromChanged,
+                ),
               ),
-              onSubmitted: (_) => _convert(),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _CurrencyDropdown(
-                    label: 'De',
-                    value: _fromCurrency,
-                    currencies: _currencies,
-                    onChanged: (value) {
-                      setState(() {
-                        _fromCurrency = value;
-                        _result = null;
-                        _currentRate = null;
-                        _rateDate = null;
-                      });
-                    },
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: IconButton.filledTonal(
+                  tooltip: 'Intercambiar monedas',
+                  onPressed: onSwap,
+                  icon: const Icon(Icons.swap_horiz),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: IconButton.filledTonal(
-                    tooltip: 'Intercambiar monedas',
-                    onPressed: _swapCurrencies,
-                    icon: const Icon(Icons.swap_horiz),
-                  ),
+              ),
+              Expanded(
+                child: _CurrencyDropdown(
+                  label: 'A',
+                  value: toCurrency,
+                  currencies: currencies,
+                  onChanged: onToChanged,
                 ),
-                Expanded(
-                  child: _CurrencyDropdown(
-                    label: 'A',
-                    value: _toCurrency,
-                    currencies: _currencies,
-                    onChanged: (value) {
-                      setState(() {
-                        _toCurrency = value;
-                        _result = null;
-                        _currentRate = null;
-                        _rateDate = null;
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _isLoading ? null : _convert,
-              icon: _isLoading
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 50,
+            child: FilledButton.icon(
+              onPressed: isLoading ? null : onConvert,
+              icon: isLoading
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.calculate_outlined),
-              label: Text(_isLoading ? 'Convirtiendo' : 'Convertir'),
+              label: Text(isLoading ? 'Convirtiendo' : 'Convertir'),
             ),
-            const SizedBox(height: 24),
-            _ResultPanel(
-              fromCurrency: _fromCurrency,
-              toCurrency: _toCurrency,
-              rate: _currentRate,
-              rateDate: _rateDate,
-              result: _result,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -305,10 +468,17 @@ class _ResultPanel extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
+        color: const Color(0xFF123C37),
         borderRadius: BorderRadius.circular(8),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1A000000),
+            blurRadius: 22,
+            offset: Offset(0, 10),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -316,27 +486,35 @@ class _ResultPanel extends StatelessWidget {
           Text(
             'Resultado',
             style: TextStyle(
-              color: colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
+              color: colorScheme.primaryContainer,
+              fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Text(
             result == null ? '--' : '${result!.toStringAsFixed(2)} $toCurrency',
-            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 36,
+              fontWeight: FontWeight.w900,
+              height: 1,
+            ),
           ),
+          const SizedBox(height: 18),
+          const Divider(color: Color(0x33FFFFFF)),
           const SizedBox(height: 12),
           Text(
             rate == null
                 ? 'Cotizacion pendiente'
                 : '1 $fromCurrency = ${rate!.toStringAsFixed(4)} $toCurrency',
+            style: const TextStyle(color: Colors.white, fontSize: 15),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           Text(
             rateDate == null
                 ? 'Fuente: Frankfurter'
                 : 'Fuente: Frankfurter, actualizada el $rateDate.',
-            style: TextStyle(color: colorScheme.outline),
+            style: const TextStyle(color: Color(0xFFBBD4CF)),
           ),
         ],
       ),
